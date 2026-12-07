@@ -1,8 +1,35 @@
 import type { Request, Response } from "express";
 import Sales from "../models/Sales";
 import Client, { IClient } from "../models/Client";
-import Product from "../models/Product";
 import { Document, PopulatedDoc } from "mongoose";
+import {
+   SaleError,
+   buildLines,
+   computeTotals,
+   realNet,
+   releaseStock,
+   reserveStock,
+   withRealNet,
+} from "../utils/sales";
+
+const handleError = (res: Response, error: any, fallback: string) => {
+   if (error instanceof SaleError) {
+      res.status(error.status).send(error.message);
+      return;
+   }
+   res.status(500).json({ status: "error", message: error?.message || fallback });
+};
+
+const formatClient = (client: IClient) => ({
+   clientId: client._id as PopulatedDoc<IClient & Document>,
+   name: client.name,
+   phoneNumber: client.phoneNumber,
+   address: client.address,
+   cuil: client.cuil,
+   cp: client.cp,
+   province: client.province,
+   city: client.city,
+});
 
 export class SalesController {
    static monthRange = (month: string) => {
@@ -17,101 +44,45 @@ export class SalesController {
       try {
          const { client, products, iva, discount, type } = req.body;
 
-         const clientExists = await Client.findById(client);
+         const clientExists = await Client.findById(client?._id ?? client);
          if (!clientExists) {
-            const error = new Error("Cliente no encontrado");
-            res.status(404).send(error.message);
+            res.status(404).send("Cliente no encontrado");
             return;
          }
 
-         const processedProducts = [];
+         // 1) Validar todo antes de tocar el stock
+         const lines = await buildLines(
+            products.map((p: { product: string; quantity: number }) => ({
+               productId: p.product,
+               quantity: p.quantity,
+            })),
+            type
+         );
 
-         for (const item of products) {
-            const product = await Product.findById(item.product);
-            if (!product) {
-               const error = new Error(
-                  "Error al procesar los productos. Producto no encontrado"
-               );
-               res.status(404).send(error.message);
-               return;
-            }
-            processedProducts.push({
-               productId: product._id,
-               product: `${product.type} x ${product.weight}${
-                  product.haveWeight ? "Kg." : "mL."
-               }`,
-               unitPrice:
-                  product.cost + product.cost * product.revenuePercentage[type],
-               quantity: item.quantity,
-               cost: product.cost,
-            });
+         // 2) Descontar stock de todos los productos o de ninguno
+         await reserveStock(lines);
 
-            product.stock -= item.quantity;
-            if (product.stock < 0) {
-               const error = new Error(
-                  `${product.type} x ${product.weight}${
-                     product.haveWeight ? "Kg." : "mL."
-                  } no tiene stock suficiente`
-               );
-               res.status(400).send(error.message);
-               return;
-            }
-            await product.save();
+         const { subtotal, total } = computeTotals(lines, iva, discount);
+
+         try {
+            await new Sales({
+               client: formatClient(clientExists),
+               products: lines,
+               type,
+               subtotal,
+               total,
+               iva,
+               discount,
+            }).save();
+         } catch (error) {
+            // Si la venta no se pudo guardar, devolver el stock
+            await releaseStock(lines);
+            throw error;
          }
 
-         const subtotal = {
-            gross: 0,
-            net: 0,
-         };
-
-         subtotal.gross = processedProducts.reduce(
-            (acc, item) => acc + item.unitPrice * item.quantity,
-            0
-         );
-
-         subtotal.net = processedProducts.reduce(
-            (acc, item) => acc + (item.unitPrice - item.cost) * item.quantity,
-            0
-         );
-
-         const ivaAmount = iva ? subtotal.gross * 0.21 : 0;
-         const discountAmount = (discount / 100) * subtotal.gross;
-         const total = {
-            gross: 0,
-            net: 0,
-         };
-
-         total.gross = subtotal.gross + ivaAmount - discountAmount;
-         total.net = subtotal.net + ivaAmount - discountAmount;
-
-         const formatedClient = {
-            clientId: clientExists._id,
-            name: clientExists.name,
-            phoneNumber: clientExists.phoneNumber,
-            address: clientExists.address,
-            cuil: clientExists.cuil,
-            cp: clientExists.cp,
-            province: clientExists.province,
-            city: clientExists.city,
-         };
-
-         const venta = new Sales({
-            client: formatedClient,
-            products: processedProducts,
-            type,
-            subtotal,
-            total,
-            iva,
-            discount,
-         });
-
-         await venta.save();
          res.send("Venta creada correctamente");
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: error.message,
-         });
+         handleError(res, error, "Hubo un error al crear la venta");
       }
    };
 
@@ -123,42 +94,24 @@ export class SalesController {
             const { start, end } = SalesController.monthRange(month);
             filter.createdAt = { $gte: start, $lte: end };
          }
-         const sales = await Sales.find(filter)
-            .sort({
-               date: -1,
-               createdAt: -1,
-            })
-            .populate("client")
-            .populate("products.product");
+         const sales = await Sales.find(filter).sort({ createdAt: -1 });
 
-         res.json(sales);
+         res.json(sales.map(withRealNet));
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: error.message,
-         });
+         handleError(res, error, "Hubo un error al obtener las ventas");
       }
    };
 
    static getSaleById = async (req: Request, res: Response) => {
       try {
-         const { id } = req.params;
-         const sale = await Sales.findById(id)
-            .populate("client")
-            .populate("products.product");
-
+         const sale = await Sales.findById(req.params.id);
          if (!sale) {
-            const error = new Error("Venta no encontrada");
-            res.status(404).send(error.message);
+            res.status(404).send("Venta no encontrada");
             return;
          }
-
-         res.send(sale);
+         res.send(withRealNet(sale));
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: "Hubo un error al obtener la venta",
-         });
+         handleError(res, error, "Hubo un error al obtener la venta");
       }
    };
 
@@ -181,266 +134,140 @@ export class SalesController {
          };
 
          for (const sale of sales) {
-            if (!sale.type) continue;
-
-            const saleTotalGross = sale.total.gross || 0;
-            const saleTotalNet = sale.total.net || 0;
-
-            if (sale.type === "wholesale") {
-               result.wholesale.qty += 1;
-               result.wholesale.total.gross += saleTotalGross;
-               result.wholesale.total.net += saleTotalNet;
-            } else if (sale.type === "retail") {
-               result.retail.qty += 1;
-               result.retail.total.gross += saleTotalGross;
-               result.retail.total.net += saleTotalNet;
-            } else if (sale.type === "mercadoLibre") {
-               result.mercadoLibre.qty += 1;
-               result.mercadoLibre.total.gross += saleTotalGross;
-               result.mercadoLibre.total.net += saleTotalNet;
-            }
+            const bucket = result[sale.type as keyof typeof result];
+            if (!bucket) continue;
+            bucket.qty += 1;
+            bucket.total.gross += sale.total?.gross || 0;
+            // Ganancia sin IVA, también para ventas viejas
+            bucket.total.net += realNet(sale);
          }
 
          res.json(result);
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: error.message,
-         });
+         handleError(res, error, "Hubo un error al obtener las ventas");
       }
    };
 
    static updateSaleClient = async (req: Request, res: Response) => {
       try {
-         const { id } = req.params;
-         const sale = await Sales.findById(id);
+         const sale = await Sales.findById(req.params.id);
          if (!sale) {
-            const error = new Error("Venta no encontrada");
-            res.status(404).send(error.message);
+            res.status(404).send("Venta no encontrada");
             return;
          }
-         const { client } = req.body;
 
-         const clientExists = await Client.findById(client);
+         // La ruta valida "clientId"; se acepta "client" por compatibilidad
+         const clientId = req.body.clientId ?? req.body.client;
+         const clientExists = await Client.findById(clientId);
          if (!clientExists) {
-            const error = new Error("Cliente no encontrado");
-            res.status(404).send(error.message);
+            res.status(404).send("Cliente no encontrado");
             return;
          }
 
-         const formatedClient = {
-            clientId: clientExists._id as PopulatedDoc<IClient & Document>,
-            name: clientExists.name,
-            phoneNumber: clientExists.phoneNumber,
-            address: clientExists.address,
-            cuil: clientExists.cuil,
-            cp: clientExists.cp,
-            province: clientExists.province,
-            city: clientExists.city,
-         };
-
-         sale.client = formatedClient;
-
+         sale.client = formatClient(clientExists);
          await sale.save();
          res.send("Venta actualizada correctamente");
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: "Hubo un error al obtener la venta",
-         });
+         handleError(res, error, "Hubo un error al actualizar la venta");
       }
    };
 
    static updateSaleProducts = async (req: Request, res: Response) => {
       try {
-         const { id } = req.params;
-         const sale = await Sales.findById(id);
+         const sale = await Sales.findById(req.params.id);
          if (!sale) {
-            const error = new Error("Venta no encontrada");
-            res.status(404).send(error.message);
+            res.status(404).send("Venta no encontrada");
             return;
          }
 
-         for (const item of sale.products) {
-            const product = await Product.findById(item.productId);
-            if (product) {
-               product.stock += item.quantity;
-               await product.save();
-            }
+         const oldItems = sale.products.map((p) => ({
+            productId: p.productId,
+            quantity: p.quantity,
+         }));
+
+         // Validar los productos nuevos antes de tocar el stock
+         const lines = await buildLines(req.body.products, sale.type);
+
+         // Devolver el stock viejo y descontar el nuevo; si falla, volver atrás
+         await releaseStock(oldItems);
+         try {
+            await reserveStock(lines);
+         } catch (error) {
+            await reserveStock(oldItems).catch(() => undefined);
+            throw error;
          }
 
-         const { products } = req.body;
-         const processedProducts = [];
+         const { subtotal, total } = computeTotals(lines, sale.iva, sale.discount);
+         sale.set({ products: lines, subtotal, total });
 
-         for (const item of products) {
-            const product = await Product.findById(item.productId);
-            if (!product) {
-               const error = new Error(
-                  "Error al procesar los productos. Producto no encontrado"
-               );
-               res.status(404).send(error.message);
-               return;
-            }
-            processedProducts.push({
-               product: product._id,
-               unitPrice:
-                  product.cost +
-                  product.cost * product.revenuePercentage[sale.type],
-               quantity: item.quantity,
-               cost: product.cost,
-            });
-            product.stock -= item.quantity;
-            if (product.stock < 0) {
-               const error = new Error(
-                  `${product.type} x ${product.weight}${
-                     product.haveWeight ? "Kg." : "mL."
-                  } no tiene stock suficiente`
-               );
-               res.status(400).send(error.message);
-               return;
-            }
-            await product.save();
+         try {
+            await sale.save();
+         } catch (error) {
+            await releaseStock(lines);
+            await reserveStock(oldItems).catch(() => undefined);
+            throw error;
          }
 
-         const subtotal = {
-            gross: 0,
-            net: 0,
-         };
-
-         subtotal.gross = processedProducts.reduce(
-            (acc, item) => acc + item.unitPrice * item.quantity,
-            0
-         );
-
-         subtotal.net = processedProducts.reduce(
-            (acc, item) => acc + (item.unitPrice - item.cost) * item.quantity,
-            0
-         );
-
-         const ivaAmount = sale.iva ? subtotal.gross * 0.21 : 0;
-         const discountAmount = (sale.discount / 100) * subtotal.gross;
-         const total = {
-            gross: 0,
-            net: 0,
-         };
-
-         total.gross = subtotal.gross + ivaAmount - discountAmount;
-         total.net = subtotal.net + ivaAmount - discountAmount;
-
-         await sale.save();
          res.send("Venta actualizada correctamente");
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: error.message,
-         });
+         handleError(res, error, "Hubo un error al actualizar la venta");
       }
    };
 
    static updateSalePricings = async (req: Request, res: Response) => {
       try {
-         const { id } = req.params;
-         const sale = await Sales.findById(id);
+         const sale = await Sales.findById(req.params.id);
          if (!sale) {
-            const error = new Error("Venta no encontrada");
-            res.status(404).send(error.message);
+            res.status(404).send("Venta no encontrada");
             return;
          }
 
          const { iva, discount, type } = req.body;
 
-         const subtotal =
+         // Si cambia el canal, se recalculan los precios con el margen del canal nuevo.
+         // Las cantidades no cambian, así que el stock no se toca.
+         const lines =
             type !== sale.type
-               ? {
-                    gross: 0,
-                    net: 0,
-                 }
-               : sale.subtotal;
+               ? await buildLines(
+                    sale.products.map((p) => ({
+                       productId: p.productId,
+                       quantity: p.quantity,
+                    })),
+                    type
+                 )
+               : sale.products.map((p: any) => ({
+                    productId: p.productId,
+                    product: p.product,
+                    quantity: p.quantity,
+                    unitPrice: p.unitPrice,
+                    cost: p.cost,
+                 }));
 
-         if (type !== sale.type) {
-            const processedProducts = [];
-            for (const item of sale.products) {
-               const product = await Product.findById(item.productId);
-               if (!product) {
-                  const error = new Error(
-                     "Error al procesar los productos. Producto no encontrado"
-                  );
-                  res.status(404).send(error.message);
-                  return;
-               }
-               processedProducts.push({
-                  product: product._id,
-                  unitPrice:
-                     product.cost +
-                     product.cost * product.revenuePercentage[type],
-                  quantity: item.quantity,
-                  cost: product.cost,
-               });
-            }
-
-            subtotal.gross = processedProducts.reduce(
-               (acc, item) => acc + item.unitPrice * item.quantity,
-               0
-            );
-
-            subtotal.net = processedProducts.reduce(
-               (acc, item) =>
-                  acc + (item.unitPrice - item.cost) * item.quantity,
-               0
-            );
-            sale.type = type;
-            sale.products = processedProducts;
-         }
-
-         const ivaAmount = iva ? subtotal.gross * 0.21 : 0;
-         const discountAmount = (discount / 100) * subtotal.gross;
-         const total = {
-            gross: 0,
-            net: 0,
-         };
-
-         total.gross = subtotal.gross + ivaAmount - discountAmount;
-         total.net = subtotal.net + ivaAmount - discountAmount;
-
-         sale.subtotal = subtotal;
-         sale.total = total;
-         sale.iva = iva;
-         sale.discount = discount;
+         const { subtotal, total } = computeTotals(lines, iva, discount);
+         sale.set({ type, products: lines, subtotal, total, iva, discount });
          await sale.save();
 
          res.send("Venta actualizada correctamente");
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: error.message,
-         });
+         handleError(res, error, "Hubo un error al actualizar la venta");
       }
    };
 
    static deleteSale = async (req: Request, res: Response) => {
       try {
-         const { id } = req.params;
-         const sale = await Sales.findByIdAndDelete(id);
+         const sale = await Sales.findByIdAndDelete(req.params.id);
          if (!sale) {
-            const error = new Error("Venta no encontrada");
-            res.status(404).send(error.message);
+            res.status(404).send("Venta no encontrada");
             return;
          }
 
-         for (const item of sale.products) {
-            const product = await Product.findById(item.productId);
-            if (product) {
-               product.stock += item.quantity;
-               await product.save();
-            }
-         }
+         await releaseStock(
+            sale.products.map((p) => ({ productId: p.productId, quantity: p.quantity }))
+         );
 
          res.send("Venta eliminada correctamente");
       } catch (error) {
-         res.status(500).json({
-            status: "error",
-            message: error.message,
-         });
+         handleError(res, error, "Hubo un error al eliminar la venta");
       }
    };
 }
