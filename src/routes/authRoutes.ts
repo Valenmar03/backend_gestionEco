@@ -6,8 +6,10 @@ import { authenticate } from "../middleware/auth";
 
 const router = Router();
 
+// Solo un usuario ya logueado puede crear otra cuenta (antes era público)
 router.post(
    "/create-account",
+   authenticate,
    body("userName")
       .notEmpty()
       .withMessage("El nombre de usuario no puede ser vacio")
