@@ -1,0 +1,137 @@
+import Product from "../models/Product";
+import type { TypeOfSale } from "../models/Sales";
+
+export const IVA_RATE = 0.21;
+
+export class SaleError extends Error {
+   status: number;
+   constructor(message: string, status = 400) {
+      super(message);
+      this.status = status;
+   }
+}
+
+export type SaleLine = {
+   productId: any;
+   product: string;
+   quantity: number;
+   unitPrice: number;
+   cost: number;
+};
+
+type StockItem = { productId: any; quantity: number };
+
+const productLabel = (p: { type: string; weight: number; haveWeight: boolean }) =>
+   `${p.type} x ${p.weight}${p.haveWeight ? "Kg." : "mL."}`;
+
+/**
+ * Calcula subtotal y total de una venta.
+ * - El descuento se aplica sobre el subtotal.
+ * - El IVA se calcula sobre el precio ya descontado.
+ * - La ganancia (net) NO incluye el IVA: es plata que se le debe a AFIP.
+ */
+export function computeTotals(lines: SaleLine[], iva: boolean, discount: number) {
+   const gross = lines.reduce((acc, l) => acc + l.unitPrice * l.quantity, 0);
+   const net = lines.reduce((acc, l) => acc + (l.unitPrice - l.cost) * l.quantity, 0);
+
+   const discountAmount = (discount / 100) * gross;
+   const taxable = gross - discountAmount;
+
+   return {
+      subtotal: { gross, net },
+      total: {
+         gross: iva ? taxable * (1 + IVA_RATE) : taxable,
+         net: net - discountAmount,
+      },
+   };
+}
+
+/**
+ * Ganancia real de una venta a partir de los datos guardados.
+ * Sirve también para ventas viejas, que guardaban el IVA sumado a la ganancia.
+ */
+export function realNet(sale: {
+   subtotal?: { gross?: number; net?: number };
+   discount?: number;
+}) {
+   const gross = sale.subtotal?.gross ?? 0;
+   const net = sale.subtotal?.net ?? 0;
+   return net - ((sale.discount ?? 0) / 100) * gross;
+}
+
+/** Devuelve la venta como objeto plano con total.net corregido. */
+export function withRealNet(sale: any) {
+   const obj = typeof sale?.toObject === "function" ? sale.toObject() : sale;
+   return { ...obj, total: { ...obj.total, net: realNet(obj) } };
+}
+
+/** Arma las líneas de la venta con el precio del canal. No toca el stock. */
+export async function buildLines(
+   items: { productId: any; quantity: number }[],
+   type: TypeOfSale
+): Promise<SaleLine[]> {
+   const lines: SaleLine[] = [];
+   for (const item of items) {
+      const quantity = Number(item.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+         throw new SaleError("Las cantidades deben ser mayores a 0");
+      }
+      const product = await Product.findById(item.productId);
+      if (!product) {
+         throw new SaleError("Error al procesar los productos. Producto no encontrado", 404);
+      }
+      lines.push({
+         productId: product._id,
+         product: productLabel(product),
+         unitPrice: product.cost + product.cost * product.revenuePercentage[type],
+         quantity,
+         cost: product.cost,
+      });
+   }
+   return lines;
+}
+
+/** Suma cantidades del mismo producto (por si aparece dos veces en la venta). */
+function groupByProduct(items: StockItem[]) {
+   const map = new Map<string, number>();
+   for (const i of items) {
+      if (!i.productId) continue;
+      const id = i.productId.toString();
+      map.set(id, (map.get(id) ?? 0) + i.quantity);
+   }
+   return [...map.entries()].map(([productId, quantity]) => ({ productId, quantity }));
+}
+
+/** Devuelve stock (al borrar o editar una venta). */
+export async function releaseStock(items: StockItem[]) {
+   for (const { productId, quantity } of groupByProduct(items)) {
+      await Product.updateOne({ _id: productId }, { $inc: { stock: quantity } });
+   }
+}
+
+/**
+ * Descuenta stock de todos los productos o de ninguno.
+ * Cada descuento es atómico y solo se aplica si hay stock suficiente;
+ * si alguno falla, se devuelve lo que ya se había descontado.
+ */
+export async function reserveStock(items: StockItem[]) {
+   const done: StockItem[] = [];
+   for (const { productId, quantity } of groupByProduct(items)) {
+      const updated = await Product.findOneAndUpdate(
+         { _id: productId, stock: { $gte: quantity } },
+         { $inc: { stock: -quantity } },
+         { new: true }
+      );
+      if (!updated) {
+         await releaseStock(done);
+         const product = await Product.findById(productId);
+         throw new SaleError(
+            product
+               ? `${productLabel(product)} no tiene stock suficiente`
+               : "Error al procesar los productos. Producto no encontrado",
+            product ? 400 : 404
+         );
+      }
+      done.push({ productId, quantity });
+   }
+}
