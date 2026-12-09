@@ -69,6 +69,18 @@ export function withRealNet(sale: any) {
    };
 }
 
+/**
+ * Rango [inicio, fin] de un mes "YYYY-MM" en horario de Buenos Aires (UTC-3, sin horario
+ * de verano). Con UTC una venta de las 22 h del último día caía en el mes siguiente.
+ */
+export function monthRangeBA(month: string) {
+   const [y, m] = month.split("-").map(Number);
+   const OFFSET_H = 3;
+   const start = new Date(Date.UTC(y, m - 1, 1, OFFSET_H, 0, 0, 0));
+   const end = new Date(Date.UTC(y, m, 1, OFFSET_H, 0, 0, 0) - 1);
+   return { start, end };
+}
+
 /** Filtro de Mongo por rango de fechas; las ventas sin `fecha` usan createdAt. */
 export function dateRangeFilter(start: Date, end: Date) {
    const range = { $gte: start, $lte: end };

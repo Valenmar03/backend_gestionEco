@@ -7,6 +7,7 @@ import {
    buildLines,
    computeTotals,
    dateRangeFilter,
+   monthRangeBA,
    realNet,
    releaseStock,
    reserveStock,
@@ -33,13 +34,7 @@ const formatClient = (client: IClient) => ({
 });
 
 export class SalesController {
-   static monthRange = (month: string) => {
-      // month = "YYYY-MM"
-      const [y, m] = month.split("-").map(Number);
-      const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
-      const end = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999)); // último día del mes
-      return { start, end };
-   };
+   static monthRange = monthRangeBA;
 
    static createSale = async (req: Request, res: Response) => {
       try {
