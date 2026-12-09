@@ -59,10 +59,25 @@ export function realNet(sale: {
    return net - ((sale.discount ?? 0) / 100) * gross;
 }
 
-/** Devuelve la venta como objeto plano con total.net corregido. */
+/** Devuelve la venta como objeto plano con total.net corregido y fecha efectiva. */
 export function withRealNet(sale: any) {
    const obj = typeof sale?.toObject === "function" ? sale.toObject() : sale;
-   return { ...obj, total: { ...obj.total, net: realNet(obj) } };
+   return {
+      ...obj,
+      fecha: obj.fecha ?? obj.createdAt,
+      total: { ...obj.total, net: realNet(obj) },
+   };
+}
+
+/** Filtro de Mongo por rango de fechas; las ventas sin `fecha` usan createdAt. */
+export function dateRangeFilter(start: Date, end: Date) {
+   const range = { $gte: start, $lte: end };
+   return {
+      $or: [
+         { fecha: range },
+         { fecha: { $exists: false }, createdAt: range },
+      ],
+   };
 }
 
 /** Arma las líneas de la venta con el precio del canal. No toca el stock. */
