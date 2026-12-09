@@ -1,15 +1,11 @@
 import Product from "../models/Product";
+import { StockError, productLabel } from "./stock";
 import type { TypeOfSale } from "../models/Sales";
 
 export const IVA_RATE = 0.21;
 
-export class SaleError extends Error {
-   status: number;
-   constructor(message: string, status = 400) {
-      super(message);
-      this.status = status;
-   }
-}
+// Los errores de venta y de stock se manejan igual en los controladores.
+export class SaleError extends StockError {}
 
 export type SaleLine = {
    productId: any;
@@ -18,11 +14,6 @@ export type SaleLine = {
    unitPrice: number;
    cost: number;
 };
-
-type StockItem = { productId: any; quantity: number };
-
-const productLabel = (p: { type: string; weight: number; haveWeight: boolean }) =>
-   `${p.type} x ${p.weight}${p.haveWeight ? "Kg." : "mL."}`;
 
 /**
  * Calcula subtotal y total de una venta.
@@ -116,49 +107,4 @@ export async function buildLines(
       });
    }
    return lines;
-}
-
-/** Suma cantidades del mismo producto (por si aparece dos veces en la venta). */
-function groupByProduct(items: StockItem[]) {
-   const map = new Map<string, number>();
-   for (const i of items) {
-      if (!i.productId) continue;
-      const id = i.productId.toString();
-      map.set(id, (map.get(id) ?? 0) + i.quantity);
-   }
-   return [...map.entries()].map(([productId, quantity]) => ({ productId, quantity }));
-}
-
-/** Devuelve stock (al borrar o editar una venta). */
-export async function releaseStock(items: StockItem[]) {
-   for (const { productId, quantity } of groupByProduct(items)) {
-      await Product.updateOne({ _id: productId }, { $inc: { stock: quantity } });
-   }
-}
-
-/**
- * Descuenta stock de todos los productos o de ninguno.
- * Cada descuento es atómico y solo se aplica si hay stock suficiente;
- * si alguno falla, se devuelve lo que ya se había descontado.
- */
-export async function reserveStock(items: StockItem[]) {
-   const done: StockItem[] = [];
-   for (const { productId, quantity } of groupByProduct(items)) {
-      const updated = await Product.findOneAndUpdate(
-         { _id: productId, stock: { $gte: quantity } },
-         { $inc: { stock: -quantity } },
-         { new: true }
-      );
-      if (!updated) {
-         await releaseStock(done);
-         const product = await Product.findById(productId);
-         throw new SaleError(
-            product
-               ? `${productLabel(product)} no tiene stock suficiente`
-               : "Error al procesar los productos. Producto no encontrado",
-            product ? 400 : 404
-         );
-      }
-      done.push({ productId, quantity });
-   }
 }
