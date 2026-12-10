@@ -130,4 +130,23 @@ describe("corregir stock", () => {
       const res = await api().get(`/api/products/stock/movements?product=${a._id}`).set(auth());
       expect(res.body).toHaveLength(1);
    });
+
+   it("una recepción no acepta cantidades negativas ni en 0 y no toca el stock", async () => {
+      const p = await makeProduct(10);
+      for (const body of [
+         { tipo: "recepcion", items: [{ id: p._id, stock: -3 }] },
+         { tipo: "recepcion", items: [{ id: p._id, stock: 0 }] },
+         [{ id: p._id, stock: -3 }], // formato viejo = recepción
+      ]) {
+         const res = await api().patch("/api/products/addStock").set(auth()).send(body);
+         expect(res.status).toBe(400);
+      }
+      expect((await Product.findById(p._id))!.stock).toBe(10);
+      expect(await MovimientoStock.countDocuments()).toBe(0);
+   });
+
+   it("formato viejo con un id inválido devuelve 400, no 500", async () => {
+      const res = await api().patch("/api/products/addStock").set(auth()).send([{ id: "abc", stock: 1 }]);
+      expect(res.status).toBe(400);
+   });
 });
