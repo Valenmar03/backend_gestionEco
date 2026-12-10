@@ -230,3 +230,20 @@ describe("ventas: cambio de canal y fecha", () => {
       expect(new Date(res.body[0].fecha).toISOString()).toBe(created.toISOString());
    });
 });
+
+describe("ventas: fecha solo con el día", () => {
+   it("se toma como mediodía de Buenos Aires, no como medianoche UTC", async () => {
+      const client = await makeClient();
+      const product = await makeProduct(10);
+      await createSale({
+         client: { _id: client._id },
+         products: [{ product: product._id, quantity: 1 }],
+         iva: false,
+         discount: 0,
+         type: "retail",
+         fecha: "2026-04-01",
+      });
+      const res = await api().get("/api/sales").set(auth());
+      expect(new Date(res.body[0].fecha).toISOString()).toBe("2026-04-01T15:00:00.000Z");
+   });
+});

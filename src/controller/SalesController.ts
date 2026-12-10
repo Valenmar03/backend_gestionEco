@@ -7,6 +7,7 @@ import {
    buildLines,
    computeTotals,
    dateRangeFilter,
+   parseFecha,
    realNet,
    releaseStock,
    reserveStock,
@@ -74,7 +75,7 @@ export class SalesController {
                total,
                iva,
                discount,
-               fecha: fecha ? new Date(fecha) : new Date(),
+               fecha: fecha ? parseFecha(fecha) : new Date(),
             }).save();
          } catch (error) {
             // Si la venta no se pudo guardar, devolver el stock
@@ -252,7 +253,7 @@ export class SalesController {
 
          const { subtotal, total } = computeTotals(lines, iva, discount);
          sale.set({ type, products: lines, subtotal, total, iva, discount });
-         if (fecha) sale.fecha = new Date(fecha);
+         if (fecha) sale.fecha = parseFecha(fecha);
          await sale.save();
 
          res.send("Venta actualizada correctamente");
