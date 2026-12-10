@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { ProductController } from "../controller/ProductController";
-import { body, param } from "express-validator";
+import { body, param, query } from "express-validator";
 import { handleInputErrors } from "../middleware/validation";
 import { authenticate } from "../middleware/auth";
 
@@ -90,19 +90,20 @@ router.delete("/:id",
    ProductController.deleteProduct
 );
 
-router.patch("/addStock",
-   body()
-      .isArray()
-      .withMessage("El cuerpo de la solicitud debe ser un array"),
-   body("*.id")
-      .isString()
-      .notEmpty()
-      .withMessage("Cada objeto debe tener un 'id' válido"),
-   body("*.stock")
-      .isNumeric()
-      .withMessage("El stock debe ser un numero"),
+router.get(
+   "/stock/movements",
+   query("product").optional().isMongoId().withMessage("Id no válido"),
    handleInputErrors,
-   ProductController.modifyStock 
+   ProductController.getStockMovements
+);
+
+// Acepta { tipo, motivo, items: [{ id, stock }] } o, por compatibilidad, un array de items.
+router.patch("/addStock",
+   body("*.stock").optional().isNumeric().withMessage("El stock debe ser un numero"),
+   body("items.*.id").optional().isMongoId().withMessage("Id no válido"),
+   body("items.*.stock").optional().isNumeric().withMessage("El stock debe ser un numero"),
+   handleInputErrors,
+   ProductController.modifyStock
 )
 
 export default router;
