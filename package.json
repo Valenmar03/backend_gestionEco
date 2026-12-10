@@ -7,6 +7,7 @@
     "dev": "nodemon --exec ts-node src/index.ts",
     "dev:api": "nodemon --exec ts-node src/index.ts --api",
     "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
     "start": "npm run build && node dist/index.js"
   },
   "keywords": [],
@@ -27,8 +28,12 @@
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/jsonwebtoken": "^9.0.9",
+    "@types/supertest": "^7.2.1",
+    "mongodb-memory-server": "^12.0.0",
     "nodemon": "^3.1.9",
+    "supertest": "^7.3.2",
     "ts-node": "^10.9.2",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "^5.1.2"
   }
 }

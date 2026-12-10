@@ -6,6 +6,8 @@ import {
    SaleError,
    buildLines,
    computeTotals,
+   dateRangeFilter,
+   parseFecha,
    realNet,
    releaseStock,
    reserveStock,
@@ -42,7 +44,7 @@ export class SalesController {
 
    static createSale = async (req: Request, res: Response) => {
       try {
-         const { client, products, iva, discount, type } = req.body;
+         const { client, products, iva, discount, type, fecha } = req.body;
 
          const clientExists = await Client.findById(client?._id ?? client);
          if (!clientExists) {
@@ -73,6 +75,7 @@ export class SalesController {
                total,
                iva,
                discount,
+               fecha: fecha ? parseFecha(fecha) : new Date(),
             }).save();
          } catch (error) {
             // Si la venta no se pudo guardar, devolver el stock
@@ -92,11 +95,16 @@ export class SalesController {
          let filter: any = {};
          if (month) {
             const { start, end } = SalesController.monthRange(month);
-            filter.createdAt = { $gte: start, $lte: end };
+            Object.assign(filter, dateRangeFilter(start, end));
          }
-         const sales = await Sales.find(filter).sort({ createdAt: -1 });
+         const sales = (await Sales.find(filter)).map(withRealNet);
+         sales.sort(
+            (a, b) =>
+               new Date(b.fecha).getTime() - new Date(a.fecha).getTime() ||
+               new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+         );
 
-         res.json(sales.map(withRealNet));
+         res.json(sales);
       } catch (error) {
          handleError(res, error, "Hubo un error al obtener las ventas");
       }
@@ -122,7 +130,7 @@ export class SalesController {
 
          if (month) {
             const { start, end } = SalesController.monthRange(month);
-            filter.createdAt = { $gte: start, $lte: end };
+            Object.assign(filter, dateRangeFilter(start, end));
          }
 
          const sales = await Sales.find(filter);
@@ -222,7 +230,7 @@ export class SalesController {
             return;
          }
 
-         const { iva, discount, type } = req.body;
+         const { iva, discount, type, fecha } = req.body;
 
          // Si cambia el canal, se recalculan los precios con el margen del canal nuevo.
          // Las cantidades no cambian, así que el stock no se toca.
@@ -245,6 +253,7 @@ export class SalesController {
 
          const { subtotal, total } = computeTotals(lines, iva, discount);
          sale.set({ type, products: lines, subtotal, total, iva, discount });
+         if (fecha) sale.fecha = parseFecha(fecha);
          await sale.save();
 
          res.send("Venta actualizada correctamente");
