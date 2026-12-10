@@ -4,6 +4,7 @@ import { body, param, query } from "express-validator";
 import { handleInputErrors } from "../middleware/validation";
 import { ExpenseController } from "../controller/ExpenseController";
 import { authenticate } from "../middleware/auth";
+import { CATEGORIAS_COSTOS_FIJOS } from "../utils/expenseCategories";
 
 const router = Router();
 
@@ -15,7 +16,8 @@ router.post(
   body("description").isString().trim().isLength({ min: 2 }),
   body("amount").isFloat({ gt: 0 }),
   body("date").isISO8601(),
-  body("category").optional().isString(),
+  body("category").isIn([...CATEGORIAS_COSTOS_FIJOS]).withMessage("Categoría no válida"),
+  body("beneficiario").optional().isString(),
   body("notes").optional().isString(),
   handleInputErrors,
   ExpenseController.createExpense
@@ -52,7 +54,8 @@ router.patch(
   body("description").optional().isString().trim().isLength({ min: 2 }),
   body("amount").optional().isFloat({ gt: 0 }),
   body("date").optional().isISO8601(),
-  body("category").optional().isString(),
+  body("category").optional().isIn([...CATEGORIAS_COSTOS_FIJOS]).withMessage("Categoría no válida"),
+  body("beneficiario").optional().isString(),
   body("notes").optional().isString(),
   handleInputErrors,
   ExpenseController.updateExpense
