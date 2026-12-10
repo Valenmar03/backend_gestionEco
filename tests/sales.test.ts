@@ -257,3 +257,22 @@ describe("ventas: filtro por mes en horario de Buenos Aires", () => {
       expect((await api().get("/api/sales?month=2026-04").set(auth())).body).toHaveLength(1);
    });
 });
+
+describe("ventas: fecha solo con el día", () => {
+   it("se toma como mediodía de Buenos Aires: 1 de abril queda en abril", async () => {
+      const client = await makeClient();
+      const product = await makeProduct(10);
+      await createSale({
+         client: { _id: client._id },
+         products: [{ product: product._id, quantity: 1 }],
+         iva: false,
+         discount: 0,
+         type: "retail",
+         fecha: "2026-04-01",
+      });
+      const res = await api().get("/api/sales?month=2026-04").set(auth());
+      expect(res.body).toHaveLength(1);
+      expect(new Date(res.body[0].fecha).toISOString()).toBe("2026-04-01T15:00:00.000Z");
+      expect((await api().get("/api/sales?month=2026-03").set(auth())).body).toHaveLength(0);
+   });
+});

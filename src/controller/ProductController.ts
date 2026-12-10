@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import Product from "../models/Product";
+import { Types } from "mongoose";
 import MovimientoStock from "../models/MovimientoStock";
 import { StockError, changeStock } from "../utils/stock";
 
@@ -139,6 +140,18 @@ export class ProductController {
          }
          if (tipo === "correccion" && !motivo) {
             res.status(400).send("Debe indicar el motivo de la corrección");
+            return;
+         }
+
+         const invalid = items.some(
+            (i: any) => !Types.ObjectId.isValid(i?.id) || !Number.isFinite(Number(i?.stock))
+         );
+         if (invalid) {
+            res.status(400).send("Id o cantidad no válidos");
+            return;
+         }
+         if (tipo === "recepcion" && items.some((i: { stock: number }) => Number(i.stock) <= 0)) {
+            res.status(400).send("En una recepción las cantidades deben ser mayores a 0");
             return;
          }
 
