@@ -3,20 +3,19 @@ import Sales from "../models/Sales";
 import Client, { IClient } from "../models/Client";
 import { Document, PopulatedDoc } from "mongoose";
 import {
-   SaleError,
    buildLines,
    computeTotals,
    dateRangeFilter,
    monthRangeBA,
    parseFecha,
    realNet,
-   releaseStock,
-   reserveStock,
    withRealNet,
 } from "../utils/sales";
+import { StockError, changeStock, stockDiff, undoStockChange } from "../utils/stock";
+import { Types } from "mongoose";
 
 const handleError = (res: Response, error: any, fallback: string) => {
-   if (error instanceof SaleError) {
+   if (error instanceof StockError) {
       res.status(error.status).send(error.message);
       return;
    }
@@ -56,13 +55,18 @@ export class SalesController {
             type
          );
 
-         // 2) Descontar stock de todos los productos o de ninguno
-         await reserveStock(lines);
+         // 2) Descontar stock de todos los productos o de ninguno (queda registrado)
+         const saleId = new Types.ObjectId();
+         const stockChange = await changeStock(
+            lines.map((l) => ({ productId: l.productId, quantity: -l.quantity })),
+            { tipo: "venta", user: req.user, referencia: { tipo: "venta", id: saleId } }
+         );
 
          const { subtotal, total } = computeTotals(lines, iva, discount);
 
          try {
             await new Sales({
+               _id: saleId,
                client: formatClient(clientExists),
                products: lines,
                type,
@@ -73,8 +77,8 @@ export class SalesController {
                fecha: fecha ? parseFecha(fecha) : new Date(),
             }).save();
          } catch (error) {
-            // Si la venta no se pudo guardar, devolver el stock
-            await releaseStock(lines);
+            // Si la venta no se pudo guardar, deshacer el descuento de stock
+            await undoStockChange(stockChange);
             throw error;
          }
 
@@ -191,14 +195,12 @@ export class SalesController {
          // Validar los productos nuevos antes de tocar el stock
          const lines = await buildLines(req.body.products, sale.type);
 
-         // Devolver el stock viejo y descontar el nuevo; si falla, volver atrás
-         await releaseStock(oldItems);
-         try {
-            await reserveStock(lines);
-         } catch (error) {
-            await reserveStock(oldItems).catch(() => undefined);
-            throw error;
-         }
+         // Se aplica solo la diferencia (nuevo − viejo), todo o nada
+         const stockChange = await changeStock(stockDiff(oldItems, lines), {
+            tipo: "edicion_venta",
+            user: req.user,
+            referencia: { tipo: "venta", id: sale._id },
+         });
 
          const { subtotal, total } = computeTotals(lines, sale.iva, sale.discount);
          sale.set({ products: lines, subtotal, total });
@@ -206,8 +208,7 @@ export class SalesController {
          try {
             await sale.save();
          } catch (error) {
-            await releaseStock(lines);
-            await reserveStock(oldItems).catch(() => undefined);
+            await undoStockChange(stockChange);
             throw error;
          }
 
@@ -265,8 +266,9 @@ export class SalesController {
             return;
          }
 
-         await releaseStock(
-            sale.products.map((p) => ({ productId: p.productId, quantity: p.quantity }))
+         await changeStock(
+            sale.products.map((p) => ({ productId: p.productId, quantity: p.quantity })),
+            { tipo: "anulacion_venta", ignoreMissing: true, user: req.user, referencia: { tipo: "venta", id: sale._id } }
          );
 
          res.send("Venta eliminada correctamente");
