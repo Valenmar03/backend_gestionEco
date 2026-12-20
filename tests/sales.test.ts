@@ -231,8 +231,35 @@ describe("ventas: cambio de canal y fecha", () => {
    });
 });
 
+describe("ventas: filtro por mes en horario de Buenos Aires", () => {
+   const sellAt = async (fecha: string) => {
+      const client = await makeClient();
+      const product = await makeProduct(10);
+      await createSale({
+         client: { _id: client._id },
+         products: [{ product: product._id, quantity: 1 }],
+         iva: false,
+         discount: 0,
+         type: "retail",
+         fecha,
+      });
+   };
+
+   it("una venta del último día del mes a las 22 h (Buenos Aires) queda en ese mes", async () => {
+      await sellAt("2026-03-31T22:00:00-03:00"); // 01:00 UTC del 1 de abril
+      expect((await api().get("/api/sales?month=2026-03").set(auth())).body).toHaveLength(1);
+      expect((await api().get("/api/sales?month=2026-04").set(auth())).body).toHaveLength(0);
+   });
+
+   it("una venta a las 00:30 del día 1 (Buenos Aires) queda en el mes nuevo", async () => {
+      await sellAt("2026-04-01T00:30:00-03:00");
+      expect((await api().get("/api/sales?month=2026-03").set(auth())).body).toHaveLength(0);
+      expect((await api().get("/api/sales?month=2026-04").set(auth())).body).toHaveLength(1);
+   });
+});
+
 describe("ventas: fecha solo con el día", () => {
-   it("se toma como mediodía de Buenos Aires, no como medianoche UTC", async () => {
+   it("se toma como mediodía de Buenos Aires: 1 de abril queda en abril", async () => {
       const client = await makeClient();
       const product = await makeProduct(10);
       await createSale({
@@ -243,7 +270,9 @@ describe("ventas: fecha solo con el día", () => {
          type: "retail",
          fecha: "2026-04-01",
       });
-      const res = await api().get("/api/sales").set(auth());
+      const res = await api().get("/api/sales?month=2026-04").set(auth());
+      expect(res.body).toHaveLength(1);
       expect(new Date(res.body[0].fecha).toISOString()).toBe("2026-04-01T15:00:00.000Z");
+      expect((await api().get("/api/sales?month=2026-03").set(auth())).body).toHaveLength(0);
    });
 });
