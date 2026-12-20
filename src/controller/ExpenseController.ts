@@ -2,6 +2,10 @@
 import { Request, Response } from "express";
 import Expense from "../models/Expense";
 
+const UPDATABLE = ["description", "beneficiario", "amount", "date", "category", "notes"];
+const pickUpdatable = (body: Record<string, any>) =>
+   Object.fromEntries(Object.entries(body).filter(([k]) => UPDATABLE.includes(k)));
+
 export class ExpenseController {
    // Helper: devuelve el primer y último día del mes en "YYYY-MM-DD"
    static monthRange(input: string) {
@@ -29,9 +33,10 @@ export class ExpenseController {
 
    static createExpense = async (req: Request, res: Response) => {
       try {
-         const { description, amount, date, category, notes } = req.body;
+         const { description, beneficiario, amount, date, category, notes } = req.body;
          const expense = await Expense.create({
             description,
+            beneficiario,
             amount,
             date,
             category,
@@ -120,7 +125,7 @@ export class ExpenseController {
       try {
          const expense = await Expense.findByIdAndUpdate(
             req.params.id,
-            { $set: req.body },
+            { $set: pickUpdatable(req.body) },
             { new: true, runValidators: true }
          );
          if (!expense) {
