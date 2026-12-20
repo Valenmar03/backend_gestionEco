@@ -38,6 +38,7 @@ export interface ISales extends Document {
       net: number;
    }
    type: TypeOfSale;
+   fecha: Date;
 }
 
 const salesSchema: Schema = new Schema(
@@ -134,6 +135,12 @@ const salesSchema: Schema = new Schema(
          type: String,
          enum: Object.values(typeOfSale),
          required: true,
+      },
+      // Fecha de la venta (puede cargarse con retraso). Las ventas viejas no la
+      // tienen: en ese caso se usa createdAt (ver saleDate en utils/sales).
+      // Sin default de Mongoose: se lo aplicaría también al leer ventas viejas.
+      fecha: {
+         type: Date,
       },
    },
    { timestamps: true }

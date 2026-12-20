@@ -18,6 +18,7 @@ router.post(
    body("products.*.quantity")
       .isNumeric()
       .withMessage("La cantidad debe ser un número"),
+   body("fecha").optional().isISO8601().withMessage("Fecha no válida"),
    body("iva").isBoolean().withMessage("El IVA debe ser un booleano"),
    body("discount").isNumeric().withMessage("El descuento debe ser un número"),
    body("type")
@@ -76,6 +77,7 @@ router.patch(
 router.patch(
    "/:id/pricing",
    param("id").isMongoId().withMessage("El ID de la venta no es válido"),
+   body("fecha").optional().isISO8601().withMessage("Fecha no válida"),
    body("iva").isBoolean().withMessage("El IVA debe ser un booleano"),
    body("discount").isNumeric().withMessage("El descuento debe ser un número"),
    body("type")
